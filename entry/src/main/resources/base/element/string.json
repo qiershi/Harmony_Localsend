@@ -2,15 +2,15 @@
   "string": [
     {
       "name": "module_desc",
-      "value": "module description"
+      "value": "LocalSend - 局域网文件传输"
     },
     {
       "name": "EntryAbility_desc",
-      "value": "description"
+      "value": "基于局域网的文件传输工具"
     },
     {
       "name": "EntryAbility_label",
-      "value": "label"
+      "value": "LocalSend"
     }
   ]
 }

@@ -1,8 +1,15 @@
 import { AbilityConstant, ConfigurationConstant, UIAbility, Want } from '@kit.AbilityKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { window } from '@kit.ArkUI';
+import { abilityAccessCtrl, PermissionRequestResult, Context } from '@kit.AbilityKit';
 
 const DOMAIN = 0x0000;
+
+const REQUIRED_PERMISSIONS: string[] = [
+  'ohos.permission.INTERNET',
+  'ohos.permission.GET_WIFI_INFO',
+  'ohos.permission.GET_NETWORK_INFO'
+];
 
 export default class EntryAbility extends UIAbility {
   onCreate(want: Want, launchParam: AbilityConstant.LaunchParam): void {
@@ -12,6 +19,8 @@ export default class EntryAbility extends UIAbility {
       hilog.error(DOMAIN, 'testTag', 'Failed to set colorMode. Cause: %{public}s', JSON.stringify(err));
     }
     hilog.info(DOMAIN, 'testTag', '%{public}s', 'Ability onCreate');
+
+    this.requestPermissions();
   }
 
   onDestroy(): void {
@@ -19,7 +28,6 @@ export default class EntryAbility extends UIAbility {
   }
 
   onWindowStageCreate(windowStage: window.WindowStage): void {
-    // Main window is created, set main page for this ability
     hilog.info(DOMAIN, 'testTag', '%{public}s', 'Ability onWindowStageCreate');
 
     windowStage.loadContent('pages/Index', (err) => {
@@ -32,17 +40,29 @@ export default class EntryAbility extends UIAbility {
   }
 
   onWindowStageDestroy(): void {
-    // Main window is destroyed, release UI related resources
     hilog.info(DOMAIN, 'testTag', '%{public}s', 'Ability onWindowStageDestroy');
   }
 
   onForeground(): void {
-    // Ability has brought to foreground
     hilog.info(DOMAIN, 'testTag', '%{public}s', 'Ability onForeground');
   }
 
   onBackground(): void {
-    // Ability has back to background
     hilog.info(DOMAIN, 'testTag', '%{public}s', 'Ability onBackground');
+  }
+
+  private requestPermissions(): void {
+    const atManager = abilityAccessCtrl.createAtManager();
+    try {
+      atManager.requestPermissionsFromUser(this.context, REQUIRED_PERMISSIONS)
+        .then((data: PermissionRequestResult) => {
+          hilog.info(DOMAIN, 'Permissions', 'Request result: %{public}s', JSON.stringify(data));
+        })
+        .catch((err: Error) => {
+          hilog.error(DOMAIN, 'Permissions', 'Request failed: %{public}s', err.message);
+        });
+    } catch (err) {
+      hilog.error(DOMAIN, 'Permissions', 'Request error: %{public}s', JSON.stringify(err));
+    }
   }
 }
