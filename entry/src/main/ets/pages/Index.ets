@@ -1,7 +1,6 @@
 import { router } from '@kit.ArkUI';
 import fs from '@ohos.file.fs';
 import picker from '@ohos.file.picker';
-import { CustomDialogController } from '@kit.ArkUI';
 
 import {
   DeviceInfo, FileInfo, TransferSession,
@@ -15,92 +14,6 @@ const TAG = 'LocalSend';
 // ═══════════════════════════════════════════
 //  TEXT INPUT DIALOG
 // ═══════════════════════════════════════════
-
-@CustomDialog
-struct TextInputDialog {
-  controller: CustomDialogController;
-  @State content: string = '';
-  @State fileName: string = '';
-  onConfirm?: (content: string, fileName: string) => void;
-
-  build() {
-    Column() {
-      Text('📝 发送文本')
-        .fontSize(18)
-        .fontWeight(FontWeight.Bold)
-        .fontColor('#1a1a1a')
-        .width('100%')
-        .textAlign(TextAlign.Center)
-        .margin({ bottom: 16 })
-
-      Text('文本内容')
-        .fontSize(13)
-        .fontColor('#666666')
-        .width('100%')
-        .margin({ bottom: 6 })
-
-      TextArea({ placeholder: '请输入要发送的文本内容...' })
-        .fontSize(14)
-        .height(120)
-        .width('100%')
-        .backgroundColor('#f5f5f5')
-        .borderRadius(8)
-        .padding(10)
-        .onChange((value: string) => {
-          this.content = value;
-        })
-
-      Text('文件名（可选）')
-        .fontSize(13)
-        .fontColor('#666666')
-        .width('100%')
-        .margin({ top: 12, bottom: 6 })
-
-      TextInput({ placeholder: '默认为 message.txt' })
-        .fontSize(14)
-        .height(38)
-        .width('100%')
-        .backgroundColor('#f5f5f5')
-        .borderRadius(8)
-        .padding({ left: 10, right: 10 })
-        .onChange((value: string) => {
-          this.fileName = value;
-        })
-
-      Row() {
-        Button('取消')
-          .fontSize(14)
-          .height(40)
-          .backgroundColor('#f5f5f5')
-          .fontColor('#999999')
-          .borderRadius(20)
-          .layoutWeight(1)
-          .onClick(() => {
-            this.controller.close();
-          })
-
-        Button('确定')
-          .fontSize(14)
-          .height(40)
-          .backgroundColor('#007AFF')
-          .fontColor('#ffffff')
-          .borderRadius(20)
-          .layoutWeight(1)
-          .margin({ left: 12 })
-          .onClick(() => {
-            if (this.onConfirm) {
-              this.onConfirm(this.content, this.fileName);
-            }
-            this.controller.close();
-          })
-      }
-      .width('100%')
-      .margin({ top: 20 })
-    }
-    .padding(20)
-    .width('100%')
-  }
-}
 
 @Entry
 @Component
@@ -127,16 +40,9 @@ struct Index {
   @State sendFileType: string = 'file'; // 'file' | 'media' | 'text'
 
   // ── Text send dialog ──
-  private textDialogController: CustomDialogController = new CustomDialogController({
-    builder: TextInputDialog({
-      onConfirm: (content: string, fileName: string) => {
-        this.finishTextSend(content, fileName);
-      }
-    }),
-    autoCancel: true,
-    alignment: DialogAlignment.Center,
-    customStyle: true
-  });
+  @State showTextDialog: boolean = false;
+  @State dialogTextContent: string = '';
+  @State dialogTextFileName: string = '';
 
   // ── Sessions ──
   @State sessions: TransferSession[] = [];
@@ -227,7 +133,7 @@ struct Index {
     } else if (type === 'media') {
       this.pickMediaFiles();
     } else if (type === 'text') {
-      this.textDialogController.open();
+      this.showTextDialog = true;
     }
   }
 
@@ -501,74 +407,185 @@ struct Index {
   }
 
   // ═══════════════════════════════════════════
+  //  TEXT INPUT DIALOG BUILDER
+  // ═══════════════════════════════════════════
+
+  @Builder
+  TextInputDialogBuilder() {
+    Column() {
+      Text('📝 发送文本')
+        .fontSize(18)
+        .fontWeight(FontWeight.Bold)
+        .fontColor('#1a1a1a')
+        .width('100%')
+        .textAlign(TextAlign.Center)
+        .margin({ bottom: 16 })
+
+      Text('文本内容')
+        .fontSize(13)
+        .fontColor('#666666')
+        .width('100%')
+        .margin({ bottom: 6 })
+
+      TextArea({ placeholder: '请输入要发送的文本内容...' })
+        .fontSize(14)
+        .height(120)
+        .width('100%')
+        .backgroundColor('#f5f5f5')
+        .borderRadius(8)
+        .padding(10)
+        .onChange((value: string) => {
+          this.dialogTextContent = value;
+        })
+
+      Text('文件名（可选）')
+        .fontSize(13)
+        .fontColor('#666666')
+        .width('100%')
+        .margin({ top: 12, bottom: 6 })
+
+      TextInput({ placeholder: '默认为 message.txt' })
+        .fontSize(14)
+        .height(38)
+        .width('100%')
+        .backgroundColor('#f5f5f5')
+        .borderRadius(8)
+        .padding({ left: 10, right: 10 })
+        .onChange((value: string) => {
+          this.dialogTextFileName = value;
+        })
+
+      Row() {
+        Button('取消')
+          .fontSize(14)
+          .height(40)
+          .backgroundColor('#f5f5f5')
+          .fontColor('#999999')
+          .borderRadius(20)
+          .layoutWeight(1)
+          .onClick(() => {
+            this.showTextDialog = false;
+            this.dialogTextContent = '';
+            this.dialogTextFileName = '';
+          })
+
+        Button('确定')
+          .fontSize(14)
+          .height(40)
+          .backgroundColor('#007AFF')
+          .fontColor('#ffffff')
+          .borderRadius(20)
+          .layoutWeight(1)
+          .margin({ left: 12 })
+          .onClick(() => {
+            this.showTextDialog = false;
+            this.finishTextSend(this.dialogTextContent, this.dialogTextFileName);
+            this.dialogTextContent = '';
+            this.dialogTextFileName = '';
+          })
+      }
+      .width('100%')
+      .margin({ top: 20 })
+    }
+    .padding(20)
+    .width('100%')
+  }
+
+  // ═══════════════════════════════════════════
   //  UI BUILD
   // ═══════════════════════════════════════════
 
   build() {
-    Column() {
-      // ── Content area ──
-      if (this.currentTab === 0) {
-        this.ReceiveTab()
-      } else if (this.currentTab === 1) {
-        this.SendTab()
-      } else {
-        this.SettingsTab()
-      }
-
-      // ── Bottom tab bar ──
-      Row() {
-        // 接收
-        Column() {
-          Text('📥')
-            .fontSize(22)
-            .margin({ bottom: 2 })
-          Text('接收')
-            .fontSize(11)
-            .fontColor(this.currentTab === 0 ? '#007AFF' : '#999999')
+    Stack() {
+      Column() {
+        // ── Content area ──
+        if (this.currentTab === 0) {
+          this.ReceiveTab()
+        } else if (this.currentTab === 1) {
+          this.SendTab()
+        } else {
+          this.SettingsTab()
         }
-        .layoutWeight(1)
-        .alignItems(HorizontalAlign.Center)
-        .padding({ top: 8, bottom: 8 })
-        .onClick(() => {
-          this.currentTab = 0;
-        })
 
-        // 发送
-        Column() {
-          Text('📤')
-            .fontSize(22)
-            .margin({ bottom: 2 })
-          Text('发送')
-            .fontSize(11)
-            .fontColor(this.currentTab === 1 ? '#007AFF' : '#999999')
-        }
-        .layoutWeight(1)
-        .alignItems(HorizontalAlign.Center)
-        .padding({ top: 8, bottom: 8 })
-        .onClick(() => {
-          this.currentTab = 1;
-        })
+        // ── Bottom tab bar ──
+        Row() {
+          // 接收
+          Column() {
+            Text('📥')
+              .fontSize(22)
+              .margin({ bottom: 2 })
+            Text('接收')
+              .fontSize(11)
+              .fontColor(this.currentTab === 0 ? '#007AFF' : '#999999')
+          }
+          .layoutWeight(1)
+          .alignItems(HorizontalAlign.Center)
+          .padding({ top: 8, bottom: 8 })
+          .onClick(() => {
+            this.currentTab = 0;
+          })
 
-        // 设置
-        Column() {
-          Text('⚙️')
-            .fontSize(22)
-            .margin({ bottom: 2 })
-          Text('设置')
-            .fontSize(11)
-            .fontColor(this.currentTab === 2 ? '#007AFF' : '#999999')
+          // 发送
+          Column() {
+            Text('📤')
+              .fontSize(22)
+              .margin({ bottom: 2 })
+            Text('发送')
+              .fontSize(11)
+              .fontColor(this.currentTab === 1 ? '#007AFF' : '#999999')
+          }
+          .layoutWeight(1)
+          .alignItems(HorizontalAlign.Center)
+          .padding({ top: 8, bottom: 8 })
+          .onClick(() => {
+            this.currentTab = 1;
+          })
+
+          // 设置
+          Column() {
+            Text('⚙️')
+              .fontSize(22)
+              .margin({ bottom: 2 })
+            Text('设置')
+              .fontSize(11)
+              .fontColor(this.currentTab === 2 ? '#007AFF' : '#999999')
+          }
+          .layoutWeight(1)
+          .alignItems(HorizontalAlign.Center)
+          .padding({ top: 8, bottom: 8 })
+          .onClick(() => {
+            this.currentTab = 2;
+          })
         }
-        .layoutWeight(1)
-        .alignItems(HorizontalAlign.Center)
-        .padding({ top: 8, bottom: 8 })
-        .onClick(() => {
-          this.currentTab = 2;
-        })
+        .width('100%')
+        .backgroundColor('#ffffff')
+        .border({ width: { top: 1 }, color: '#e8e8e8' })
+        .padding({ bottom: 4 })
       }
       .width('100%')
-      .backgroundColor('#ffffff')
-      .border({ width: { top: 1 }, color: '#e8e8e8' })
-      .padding({ bottom: 4 })
+      .height('100%')
+      .backgroundColor('#f5f5f5')
+
+      // ── Text input dialog overlay ──
+      if (this.showTextDialog) {
+        Column()
+          .width('100%')
+          .height('100%')
+          .backgroundColor('rgba(0,0,0,0.4)')
+          .onClick(() => {
+            this.showTextDialog = false;
+            this.dialogTextContent = '';
+            this.dialogTextFileName = '';
+          })
+
+        Column() {
+          this.TextInputDialogBuilder()
+        }
+        .width('85%')
+        .backgroundColor(Color.White)
+        .borderRadius(16)
+        .clip(true)
+      }
     }
     .width('100%')
     .height('100%')
