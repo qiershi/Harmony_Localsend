@@ -190,6 +190,32 @@ struct Index {
 
   // ── Helpers ──
 
+  getFileCount(session: TransferSession): number {
+    return Object.keys(session.tokens).length;
+  }
+
+  getTotalSize(session: TransferSession): number {
+    const fileIds = Object.keys(session.tokens);
+    let total = 0;
+    for (const fid of fileIds) {
+      total += session.fileSizes[fid] || 0;
+    }
+    return total;
+  }
+
+  getStatusText(session: TransferSession): string {
+    if (session.status === 'completed') {
+      return '已完成';
+    }
+    if (session.status === 'failed') {
+      return '失败';
+    }
+    if (session.status === 'transferring') {
+      return '传输中...';
+    }
+    return '等待中';
+  }
+
   guessMime(ext: string): string {
     const map: Record<string, string> = {
       'jpg': 'image/jpeg',
@@ -484,11 +510,7 @@ struct Index {
                       .fontWeight(FontWeight.Medium)
                       .fontColor('#333333')
 
-                    const fileIds = Object.keys(session.tokens);
-                    const totalSize = fileIds.reduce((sum, fid) => sum + (session.fileSizes[fid] || 0), 0);
-                    const fileCount = fileIds.length;
-
-                    Text(fileCount + ' 个文件  ·  ' + formatFileSize(totalSize))
+                    Text(this.getFileCount(session) + ' 个文件  ·  ' + formatFileSize(this.getTotalSize(session)))
                       .fontSize(12)
                       .fontColor('#999999')
                       .margin({ top: 2 })
@@ -562,19 +584,7 @@ struct Index {
                     .fontSize(14)
                     .fontColor('#333333')
 
-                  const fileCount = Object.keys(session.tokens).length;
-                  let statusText = '';
-                  if (session.status === 'completed') {
-                    statusText = '已完成';
-                  } else if (session.status === 'failed') {
-                    statusText = '失败';
-                  } else if (session.status === 'transferring') {
-                    statusText = '传输中...';
-                  } else {
-                    statusText = '等待中';
-                  }
-
-                  Text(fileCount + ' 个文件  ·  ' + statusText)
+                  Text(this.getFileCount(session) + ' 个文件  ·  ' + this.getStatusText(session))
                     .fontSize(12)
                     .fontColor('#999999')
                     .margin({ top: 2 })

@@ -1,11 +1,11 @@
 import { AbilityConstant, ConfigurationConstant, UIAbility, Want } from '@kit.AbilityKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { window } from '@kit.ArkUI';
-import { abilityAccessCtrl, PermissionRequestResult, Context } from '@kit.AbilityKit';
+import { abilityAccessCtrl, PermissionRequestResult, Context, Permissions } from '@kit.AbilityKit';
 
 const DOMAIN = 0x0000;
 
-const REQUIRED_PERMISSIONS: string[] = [
+const REQUIRED_PERMISSIONS: Permissions[] = [
   'ohos.permission.INTERNET',
   'ohos.permission.GET_WIFI_INFO',
   'ohos.permission.GET_NETWORK_INFO'

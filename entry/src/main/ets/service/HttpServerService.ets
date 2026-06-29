@@ -2,7 +2,7 @@ import socket from '@ohos.net.socket';
 import fs from '@ohos.file.fs';
 import {
   API_INFO, API_PREPARE_UPLOAD, API_UPLOAD, API_CANCEL,
-  DeviceInfo, PrepareUploadResponse,
+  DeviceInfo, PrepareUploadResponse, AnnounceMessage,
   TransferSession, generateToken
 } from '../model/Models';
 
@@ -22,6 +22,11 @@ interface ClientBuffer {
   data: ArrayBuffer;
   headerEnd: number;
   contentLength: number;
+}
+
+interface TcpMessageEvent {
+  message: ArrayBuffer;
+  remoteInfo: socket.SocketRemoteInfo;
 }
 
 export class HttpServerService {
@@ -96,7 +101,7 @@ export class HttpServerService {
     let headerEnd = -1;
     let contentLength = 0;
 
-    client.on('message', async (value: { message: ArrayBuffer; remoteInfo: socket.SocketRemoteInfo }) => {
+    client.on('message', async (value: TcpMessageEvent) => {
       // Append incoming data to buffer
       buf = concatBuf(buf, value.message);
 
@@ -148,7 +153,7 @@ export class HttpServerService {
 
     try {
       if (req.method === 'GET' && purePath === API_INFO) {
-        this.replyJson(client, 200, {
+        const infoResp: AnnounceMessage = {
           alias: this.ownInfo.alias,
           version: this.ownInfo.version,
           deviceModel: this.ownInfo.deviceModel,
@@ -158,7 +163,8 @@ export class HttpServerService {
           protocol: 'http',
           download: true,
           announce: false
-        });
+        };
+        this.replyJson(client, 200, infoResp as Object);
         return;
       }
 
@@ -357,8 +363,8 @@ function parseRequest(headerText: string): ParsedRequest | null {
   const path = qi >= 0 ? fullPath.substring(0, qi) : fullPath;
   if (qi >= 0) {
     fullPath.substring(qi + 1).split('&').forEach((pair) => {
-      const [k, v] = pair.split('=');
-      query[decode(k)] = decode(v || '');
+      const parts = pair.split('=');
+      query[decode(parts[0])] = decode(parts[1] || '');
     });
   }
 

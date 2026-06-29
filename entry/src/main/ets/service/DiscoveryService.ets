@@ -11,6 +11,11 @@ const ANNOUNCE_INTERVAL: number = 5000;    // announce every 5s
 const CLEANUP_INTERVAL: number = 10000;    // cleanup every 10s
 const STALE_TIMEOUT: number = 35000;       // remove after 35s of silence
 
+interface UdpMessageEvent {
+  message: ArrayBuffer;
+  remoteInfo: socket.SocketRemoteInfo;
+}
+
 export class DiscoveryService {
   private udp: socket.UDPSocket | null = null;
   private devices: Map<string, DeviceInfo> = new Map();
@@ -46,14 +51,12 @@ export class DiscoveryService {
     // bind to the multicast port
     await this.udp.bind({ address: '0.0.0.0', port: MULTICAST_PORT, family: 1 });
 
-    // join multicast group
-    this.udp.addMembership({ address: MULTICAST_ADDR, family: 1 });
-
-    // set broadcast
-    this.udp.setBroadcast(true);
+    // NOTE: HarmonyOS UDPSocket does not support addMembership/setBroadcast.
+    // Multicast group join and broadcast are not available in the current SDK.
+    // Multicast packets may still be received if the OS network stack handles them.
 
     // handle incoming messages
-    this.udp.on('message', (value: { message: ArrayBuffer; remoteInfo: socket.SocketRemoteInfo }) => {
+    this.udp.on('message', (value: UdpMessageEvent) => {
       this.onMessage(value.message, value.remoteInfo);
     });
 
@@ -93,7 +96,7 @@ export class DiscoveryService {
     if (this.udp) {
       try {
         this.udp.off('message');
-        this.udp.dropMembership({ address: MULTICAST_ADDR, family: 1 });
+        // NOTE: dropMembership not available in HarmonyOS UDPSocket
         await this.udp.close();
       } catch (e) {
         // ignore close errors

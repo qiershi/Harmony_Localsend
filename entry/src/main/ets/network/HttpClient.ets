@@ -1,10 +1,9 @@
 import http from '@ohos.net.http';
 import fs from '@ohos.file.fs';
-import { BusinessError } from '@kit.BasicServicesKit';
 import {
   API_PREPARE_UPLOAD, API_UPLOAD, API_CANCEL,
   PrepareUploadRequest, PrepareUploadResponse,
-  AnnounceMessage, FileInfo, PROTOCOL_VERSION
+  AnnounceMessage, FileInfo, FileMeta, PROTOCOL_VERSION
 } from '../model/Models';
 
 /*
@@ -26,9 +25,9 @@ export class HttpClient {
     ownInfo: AnnounceMessage,
     files: FileInfo[]
   ): Promise<PrepareUploadResponse> {
-    const fileMap: Record<string, Object> = {};
+    const fileMap: Record<string, FileMeta> = {};
     for (const f of files) {
-      fileMap[f.id] = {
+      const meta: FileMeta = {
         id: f.id,
         fileName: f.fileName,
         size: f.size,
@@ -36,9 +35,10 @@ export class HttpClient {
         sha256: '',
         preview: ''
       };
+      fileMap[f.id] = meta;
     }
 
-    const body: Object = {
+    const body: PrepareUploadRequest = {
       info: {
         alias: ownInfo.alias,
         version: PROTOCOL_VERSION,
@@ -47,7 +47,8 @@ export class HttpClient {
         fingerprint: ownInfo.fingerprint,
         port: ownInfo.port,
         protocol: 'http',
-        download: true
+        download: true,
+        announce: true
       },
       files: fileMap
     };
@@ -126,7 +127,7 @@ export class HttpClient {
       return resp.result as string;
     } catch (err) {
       httpReq.destroy();
-      throw err as BusinessError;
+      throw new Error('HTTP request failed: ' + JSON.stringify(err));
     }
   }
 }
