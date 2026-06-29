@@ -1,23 +1,112 @@
 import { router } from '@kit.ArkUI';
 import fs from '@ohos.file.fs';
 import picker from '@ohos.file.picker';
+import { CustomDialogController } from '@kit.ArkUI';
 
 import {
   DeviceInfo, FileInfo, TransferSession,
-  formatFileSize, generateUuid
+  formatFileSize
 } from '../model/Models';
 import { discoveryService, transferManager } from '../service/ServiceLocator';
 import { HttpServerService } from '../service/HttpServerService';
-import { HttpClient } from '../network/HttpClient';
 
 const TAG = 'LocalSend';
+
+// ═══════════════════════════════════════════
+//  TEXT INPUT DIALOG
+// ═══════════════════════════════════════════
+
+@CustomDialog
+struct TextInputDialog {
+  controller: CustomDialogController;
+  @State content: string = '';
+  @State fileName: string = '';
+  onConfirm?: (content: string, fileName: string) => void;
+
+  build() {
+    Column() {
+      Text('📝 发送文本')
+        .fontSize(18)
+        .fontWeight(FontWeight.Bold)
+        .fontColor('#1a1a1a')
+        .width('100%')
+        .textAlign(TextAlign.Center)
+        .margin({ bottom: 16 })
+
+      Text('文本内容')
+        .fontSize(13)
+        .fontColor('#666666')
+        .width('100%')
+        .margin({ bottom: 6 })
+
+      TextArea({ placeholder: '请输入要发送的文本内容...' })
+        .fontSize(14)
+        .height(120)
+        .width('100%')
+        .backgroundColor('#f5f5f5')
+        .borderRadius(8)
+        .padding(10)
+        .onChange((value: string) => {
+          this.content = value;
+        })
+
+      Text('文件名（可选）')
+        .fontSize(13)
+        .fontColor('#666666')
+        .width('100%')
+        .margin({ top: 12, bottom: 6 })
+
+      TextInput({ placeholder: '默认为 message.txt' })
+        .fontSize(14)
+        .height(38)
+        .width('100%')
+        .backgroundColor('#f5f5f5')
+        .borderRadius(8)
+        .padding({ left: 10, right: 10 })
+        .onChange((value: string) => {
+          this.fileName = value;
+        })
+
+      Row() {
+        Button('取消')
+          .fontSize(14)
+          .height(40)
+          .backgroundColor('#f5f5f5')
+          .fontColor('#999999')
+          .borderRadius(20)
+          .layoutWeight(1)
+          .onClick(() => {
+            this.controller.close();
+          })
+
+        Button('确定')
+          .fontSize(14)
+          .height(40)
+          .backgroundColor('#007AFF')
+          .fontColor('#ffffff')
+          .borderRadius(20)
+          .layoutWeight(1)
+          .margin({ left: 12 })
+          .onClick(() => {
+            if (this.onConfirm) {
+              this.onConfirm(this.content, this.fileName);
+            }
+            this.controller.close();
+          })
+      }
+      .width('100%')
+      .margin({ top: 20 })
+    }
+    .padding(20)
+    .width('100%')
+  }
+}
 
 @Entry
 @Component
 struct Index {
   // ── Tab ──
-  @State currentTab: number = 0;
-  private tabTitles: string[] = ['发送', '接收'];
+  @State currentTab: number = 0; // 0=接收, 1=发送, 2=设置
 
   // ── Own device ──
   @State ownIp: string = '0.0.0.0';
@@ -28,41 +117,55 @@ struct Index {
   @State deviceList: DeviceInfo[] = [];
   @State discoveryRunning: boolean = false;
 
-  // ── Manual device entry ──
+  // ── Manual device ──
   @State manualIp: string = '';
   @State manualDevices: DeviceInfo[] = [];
   @State showManualInput: boolean = false;
 
-  // ── File selection ──
+  // ── Send tab ──
   @State selectedFiles: FileInfo[] = [];
+  @State sendFileType: string = 'file'; // 'file' | 'media' | 'text'
 
-  // ── Transfer sessions ──
+  // ── Text send dialog ──
+  private textDialogController: CustomDialogController = new CustomDialogController({
+    builder: TextInputDialog({
+      onConfirm: (content: string, fileName: string) => {
+        this.finishTextSend(content, fileName);
+      }
+    }),
+    autoCancel: true,
+    alignment: DialogAlignment.Center,
+    customStyle: true
+  });
+
+  // ── Sessions ──
   @State sessions: TransferSession[] = [];
   @State pendingReceive: TransferSession[] = [];
+
+  // ── Settings ──
+  @State settingsAlias: string = 'HarmonyOS';
+  @State settingsSaveDir: string = '';
 
   // ── Services ──
   private httpServer: HttpServerService | null = null;
 
   aboutToAppear(): void {
-    // Init own device info
     const own = discoveryService.ownInfo;
     this.ownAlias = own.alias;
     this.ownFingerprint = own.fingerprint;
+    this.settingsAlias = own.alias;
 
-    // Listen for discovered devices
     discoveryService.onDevicesChanged((devices: DeviceInfo[]) => {
       this.deviceList = devices;
     });
 
-    // Listen for transfer session changes
-    transferManager.onSessionChanged((session: TransferSession) => {
+    transferManager.onSessionChanged((_session: TransferSession) => {
       this.refreshSessions();
     });
     transferManager.onProgressChanged((_session: TransferSession) => {
       this.refreshSessions();
     });
 
-    // Start discovery
     this.startServices();
   }
 
@@ -71,9 +174,8 @@ struct Index {
   }
 
   async startServices(): Promise<void> {
-    // Start HTTP server
     const saveDir = getContext().filesDir + '/downloads';
-    // ensure download dir exists
+    this.settingsSaveDir = saveDir;
     try {
       fs.mkdirSync(saveDir);
     } catch (_) {
@@ -88,8 +190,6 @@ struct Index {
     );
 
     await this.httpServer.start();
-
-    // Start UDP discovery
     await discoveryService.start();
     this.ownIp = discoveryService.ownInfo.ip;
     this.discoveryRunning = true;
@@ -118,7 +218,18 @@ struct Index {
     this.pendingReceive = pending;
   }
 
-  // ── Actions ──
+  // ── Send: file type actions ──
+
+  onSelectFileType(type: string): void {
+    this.sendFileType = type;
+    if (type === 'file') {
+      this.pickFiles();
+    } else if (type === 'media') {
+      this.pickMediaFiles();
+    } else if (type === 'text') {
+      this.textDialogController.open();
+    }
+  }
 
   pickFiles(): void {
     try {
@@ -126,29 +237,7 @@ struct Index {
       docPicker.select({
         maxSelectNumber: 10
       }).then((uris: string[]) => {
-        if (!uris || uris.length === 0) {
-          return;
-        }
-        const files: FileInfo[] = [];
-        for (const uri of uris) {
-          try {
-            const stat = fs.statSync(uri);
-            const name = uri.substring(uri.lastIndexOf('/') + 1);
-            const ext = name.substring(name.lastIndexOf('.') + 1).toLowerCase();
-            const mime = this.guessMime(ext);
-            const file = new FileInfo(
-              'file-' + Date.now() + '-' + Math.random().toString(36).substring(2, 6),
-              name,
-              stat.size,
-              mime,
-              uri
-            );
-            files.push(file);
-          } catch (e) {
-            console.error(TAG, 'stat file error:', JSON.stringify(e));
-          }
-        }
-        this.selectedFiles = files;
+        this.addPickedFiles(uris);
       }).catch((err: Error) => {
         console.error(TAG, 'pick file error:', err.message);
       });
@@ -157,9 +246,89 @@ struct Index {
     }
   }
 
-  removeFile(fileId: string): void {
-    this.selectedFiles = this.selectedFiles.filter((f) => f.id !== fileId);
+  pickMediaFiles(): void {
+    // Use common media extensions to filter
+    try {
+      const docPicker = new picker.DocumentViewPicker();
+      docPicker.select({
+        maxSelectNumber: 10
+      }).then((uris: string[]) => {
+        this.addPickedFiles(uris);
+      }).catch((err: Error) => {
+        console.error(TAG, 'pick media error:', err.message);
+      });
+    } catch (e) {
+      console.error(TAG, 'media picker not available:', JSON.stringify(e));
+    }
   }
+
+  addPickedFiles(uris: string[]): void {
+    if (!uris || uris.length === 0) {
+      return;
+    }
+    const files: FileInfo[] = [];
+    for (const uri of uris) {
+      try {
+        const stat = fs.statSync(uri);
+        const name = uri.substring(uri.lastIndexOf('/') + 1);
+        const ext = name.substring(name.lastIndexOf('.') + 1).toLowerCase();
+        const mime = this.guessMime(ext);
+        const file = new FileInfo(
+          'file-' + Date.now() + '-' + Math.random().toString(36).substring(2, 6),
+          name,
+          stat.size,
+          mime,
+          uri
+        );
+        files.push(file);
+      } catch (e) {
+        console.error(TAG, 'stat file error:', JSON.stringify(e));
+      }
+    }
+    this.selectedFiles = files;
+  }
+
+  finishTextSend(content: string, fileName: string): void {
+    const trimmed = content.trim();
+    if (trimmed.length === 0) {
+      return;
+    }
+    const finalName = fileName.trim().length > 0 ? fileName.trim() : 'message.txt';
+    const name = finalName.indexOf('.') >= 0 ? finalName : finalName + '.txt';
+
+    // Write text to temp file
+    try {
+      const tmpPath = getContext().cacheDir + '/' + name;
+      const file = fs.openSync(tmpPath, fs.OpenMode.CREATE | fs.OpenMode.WRITE_ONLY | fs.OpenMode.TRUNC);
+      fs.writeSync(file.fd, trimmed);
+      fs.closeSync(file);
+
+      const stat = fs.statSync(tmpPath);
+      const fileInfo = new FileInfo(
+        'text-' + Date.now(),
+        name,
+        stat.size,
+        'text/plain',
+        tmpPath
+      );
+
+      this.selectedFiles = this.selectedFiles.concat([fileInfo]);
+    } catch (e) {
+      console.error(TAG, 'write text file error:', JSON.stringify(e));
+    }
+  }
+
+  removeFile(fileId: string): void {
+    const filtered: FileInfo[] = [];
+    for (const f of this.selectedFiles) {
+      if (f.id !== fileId) {
+        filtered.push(f);
+      }
+    }
+    this.selectedFiles = filtered;
+  }
+
+  // ── Send: device actions ──
 
   sendToDevice(device: DeviceInfo): void {
     if (this.selectedFiles.length === 0) {
@@ -169,9 +338,13 @@ struct Index {
     const own = discoveryService.ownInfo;
     transferManager.sendFiles(own, device, this.selectedFiles);
 
-    // Navigate to progress page
     const active = transferManager.getSessions();
-    const sending = active.filter((s) => s.device.fingerprint === device.fingerprint && s.direction === 'send');
+    const sending: TransferSession[] = [];
+    for (const s of active) {
+      if (s.device.fingerprint === device.fingerprint && s.direction === 'send') {
+        sending.push(s);
+      }
+    }
     if (sending.length > 0) {
       router.pushUrl({
         url: 'pages/ProgressPage',
@@ -180,25 +353,11 @@ struct Index {
     }
   }
 
-  acceptReceive(sessionId: string): void {
-    transferManager.acceptSession(sessionId);
-    router.pushUrl({
-      url: 'pages/ProgressPage',
-      params: { sessionId: sessionId }
-    });
-  }
-
-  declineReceive(sessionId: string): void {
-    transferManager.declineSession(sessionId);
-  }
-
   addManualDevice(): void {
     const ip = this.manualIp.trim();
     if (ip.length === 0) {
       return;
     }
-
-    // Check duplicates
     for (const d of this.manualDevices) {
       if (d.ip === ip) {
         return;
@@ -223,18 +382,54 @@ struct Index {
     this.showManualInput = false;
   }
 
-  removeManualDevice(fingerprint: string): void {
-    const filtered: DeviceInfo[] = [];
-    for (const d of this.manualDevices) {
-      if (d.fingerprint !== fingerprint) {
-        filtered.push(d);
-      }
-    }
-    this.manualDevices = filtered;
-  }
-
   getAllDevices(): DeviceInfo[] {
     return this.deviceList.concat(this.manualDevices);
+  }
+
+  // ── Receive: session actions ──
+
+  acceptReceive(sessionId: string): void {
+    transferManager.acceptSession(sessionId);
+    router.pushUrl({
+      url: 'pages/ProgressPage',
+      params: { sessionId: sessionId }
+    });
+  }
+
+  declineReceive(sessionId: string): void {
+    transferManager.declineSession(sessionId);
+  }
+
+  // ── Settings actions ──
+
+  saveSettings(): void {
+    const alias = this.settingsAlias.trim();
+    if (alias.length > 0) {
+      this.ownAlias = alias;
+      discoveryService.ownInfo.alias = alias;
+    }
+  }
+
+  pickSaveDir(): void {
+    try {
+      const docPicker = new picker.DocumentViewPicker();
+      docPicker.select().then((uris: string[]) => {
+        if (uris && uris.length > 0) {
+          // Use the parent directory of the selected file as save dir
+          const uri = uris[0];
+          const lastSlash = uri.lastIndexOf('/');
+          if (lastSlash > 0) {
+            this.settingsSaveDir = uri.substring(0, lastSlash);
+          } else {
+            this.settingsSaveDir = uri;
+          }
+        }
+      }).catch((err: Error) => {
+        console.error(TAG, 'pick dir error:', err.message);
+      });
+    } catch (e) {
+      console.error(TAG, 'dir picker error:', JSON.stringify(e));
+    }
   }
 
   // ── Helpers ──
@@ -250,19 +445,6 @@ struct Index {
       total += session.fileSizes[fid] || 0;
     }
     return total;
-  }
-
-  getStatusText(session: TransferSession): string {
-    if (session.status === 'completed') {
-      return '已完成';
-    }
-    if (session.status === 'failed') {
-      return '失败';
-    }
-    if (session.status === 'transferring') {
-      return '传输中...';
-    }
-    return '等待中';
   }
 
   guessMime(ext: string): string {
@@ -308,94 +490,323 @@ struct Index {
     return '📱';
   }
 
-  // ── UI Builders ──
+  getFileTypeLabel(type: string): string {
+    if (type === 'file') {
+      return '文件';
+    }
+    if (type === 'media') {
+      return '媒体';
+    }
+    return '文本';
+  }
+
+  // ═══════════════════════════════════════════
+  //  UI BUILD
+  // ═══════════════════════════════════════════
 
   build() {
     Column() {
-      // App title bar
-      Row() {
-        Text('LocalSend')
-          .fontSize(22)
-          .fontWeight(FontWeight.Bold)
-          .fontColor('#1a1a1a')
+      // ── Content area ──
+      if (this.currentTab === 0) {
+        this.ReceiveTab()
+      } else if (this.currentTab === 1) {
+        this.SendTab()
+      } else {
+        this.SettingsTab()
       }
-      .width('100%')
-      .padding({ left: 20, right: 20, top: 16, bottom: 8 })
-      .backgroundColor('#ffffff')
 
-      // Tab bar
+      // ── Bottom tab bar ──
       Row() {
-        ForEach(this.tabTitles, (title: string, index: number) => {
-          Text(title)
-            .fontSize(15)
-            .fontWeight(FontWeight.Medium)
-            .fontColor(this.currentTab === index ? '#007AFF' : '#888888')
-            .padding({ left: 20, right: 20, top: 10, bottom: 10 })
-            .onClick(() => {
-              this.currentTab = index;
-            })
+        // 接收
+        Column() {
+          Text('📥')
+            .fontSize(22)
+            .margin({ bottom: 2 })
+          Text('接收')
+            .fontSize(11)
+            .fontColor(this.currentTab === 0 ? '#007AFF' : '#999999')
+        }
+        .layoutWeight(1)
+        .alignItems(HorizontalAlign.Center)
+        .padding({ top: 8, bottom: 8 })
+        .onClick(() => {
+          this.currentTab = 0;
+        })
+
+        // 发送
+        Column() {
+          Text('📤')
+            .fontSize(22)
+            .margin({ bottom: 2 })
+          Text('发送')
+            .fontSize(11)
+            .fontColor(this.currentTab === 1 ? '#007AFF' : '#999999')
+        }
+        .layoutWeight(1)
+        .alignItems(HorizontalAlign.Center)
+        .padding({ top: 8, bottom: 8 })
+        .onClick(() => {
+          this.currentTab = 1;
+        })
+
+        // 设置
+        Column() {
+          Text('⚙️')
+            .fontSize(22)
+            .margin({ bottom: 2 })
+          Text('设置')
+            .fontSize(11)
+            .fontColor(this.currentTab === 2 ? '#007AFF' : '#999999')
+        }
+        .layoutWeight(1)
+        .alignItems(HorizontalAlign.Center)
+        .padding({ top: 8, bottom: 8 })
+        .onClick(() => {
+          this.currentTab = 2;
         })
       }
       .width('100%')
-      .justifyContent(FlexAlign.Center)
       .backgroundColor('#ffffff')
-      .border({ width: { bottom: 1 }, color: '#e8e8e8' })
-
-      // Tab content
-      if (this.currentTab === 0) {
-        this.SendTab()
-      } else {
-        this.ReceiveTab()
-      }
+      .border({ width: { top: 1 }, color: '#e8e8e8' })
+      .padding({ bottom: 4 })
     }
     .width('100%')
     .height('100%')
     .backgroundColor('#f5f5f5')
   }
 
+  // ═══════════════════════════════════════════
+  //  RECEIVE TAB
+  // ═══════════════════════════════════════════
+
+  @Builder
+  ReceiveTab() {
+    Column() {
+      // Status bar
+      Row() {
+        Text(this.discoveryRunning ? '🟢 监听中' : '🔴 已停止')
+          .fontSize(12)
+          .fontColor(this.discoveryRunning ? '#34C759' : '#FF3B30')
+      }
+      .width('100%')
+      .justifyContent(FlexAlign.Center)
+      .padding({ top: 16, bottom: 8 })
+
+      // Centered logo area
+      Column() {
+        // Logo
+        Text('📡')
+          .fontSize(64)
+          .margin({ bottom: 16 })
+
+        // Device alias
+        Text(this.ownAlias)
+          .fontSize(20)
+          .fontWeight(FontWeight.Bold)
+          .fontColor('#1a1a1a')
+          .margin({ bottom: 8 })
+
+        // Device info
+        Text('IP: ' + this.ownIp)
+          .fontSize(13)
+          .fontColor('#888888')
+          .margin({ bottom: 4 })
+
+        Text('ID: ' + this.ownFingerprint.substring(0, 8) + '...')
+          .fontSize(12)
+          .fontColor('#bbbbbb')
+
+        // Version
+        Text('LocalSend v2.0  ·  HarmonyOS')
+          .fontSize(11)
+          .fontColor('#cccccc')
+          .margin({ top: 12 })
+      }
+      .layoutWeight(1)
+      .justifyContent(FlexAlign.Center)
+      .alignItems(HorizontalAlign.Center)
+      .width('100%')
+
+      // ── Pending receive requests (only shows when receiving) ──
+      if (this.pendingReceive.length > 0) {
+        Column() {
+          ForEach(this.pendingReceive, (session: TransferSession) => {
+            Column() {
+              // Sender info
+              Row() {
+                Text('📱')
+                  .fontSize(22)
+                  .margin({ right: 10 })
+                Column() {
+                  Text(session.device.alias || 'Unknown')
+                    .fontSize(14)
+                    .fontWeight(FontWeight.Medium)
+                    .fontColor('#333333')
+                  Text(this.getFileCount(session) + ' 个文件  ·  ' + formatFileSize(this.getTotalSize(session)))
+                    .fontSize(12)
+                    .fontColor('#999999')
+                    .margin({ top: 2 })
+                }
+                .alignItems(HorizontalAlign.Start)
+                .layoutWeight(1)
+              }
+              .width('100%')
+
+              // Accept / Decline
+              Row() {
+                Button('拒绝')
+                  .fontSize(13)
+                  .backgroundColor('#f5f5f5')
+                  .fontColor('#999999')
+                  .height(34)
+                  .borderRadius(17)
+                  .layoutWeight(1)
+                  .onClick(() => {
+                    this.declineReceive(session.sessionId);
+                  })
+
+                Button('接受')
+                  .fontSize(13)
+                  .backgroundColor('#007AFF')
+                  .fontColor('#ffffff')
+                  .height(34)
+                  .borderRadius(17)
+                  .layoutWeight(1)
+                  .margin({ left: 12 })
+                  .onClick(() => {
+                    this.acceptReceive(session.sessionId);
+                  })
+              }
+              .width('100%')
+              .margin({ top: 10 })
+            }
+            .width('100%')
+            .padding(14)
+            .backgroundColor('#ffffff')
+            .borderRadius(12)
+            .margin({ bottom: 8 })
+          })
+        }
+        .width('100%')
+        .padding({ left: 16, right: 16, bottom: 16 })
+      }
+
+      // Hint text when idle
+      if (this.pendingReceive.length === 0) {
+        Text(this.discoveryRunning ? '等待其他设备发送文件...' : '服务未运行')
+          .fontSize(12)
+          .fontColor('#cccccc')
+          .margin({ bottom: 16 })
+      }
+    }
+    .width('100%')
+    .layoutWeight(1)
+    .backgroundColor('#f5f5f5')
+  }
+
+  // ═══════════════════════════════════════════
+  //  SEND TAB
+  // ═══════════════════════════════════════════
+
   @Builder
   SendTab() {
-    Scroll() {
-      Column() {
-        // ── Own device card ──
-        this.OwnDeviceCard()
-
-        // ── File picker section ──
+    Column() {
+      Scroll() {
         Column() {
-          Row() {
-            Text('选择文件')
-              .fontSize(14)
-              .fontWeight(FontWeight.Medium)
-              .fontColor('#666666')
-          }
-          .width('100%')
-          .padding({ left: 4, bottom: 8 })
-
-          // Pick button
-          Button() {
+          // ── File type selector ──
+          Column() {
             Row() {
-              Text('+')
-                .fontSize(20)
-                .fontColor('#007AFF')
-                .margin({ right: 8 })
-              Text('添加文件')
-                .fontSize(15)
-                .fontColor('#007AFF')
+              Text('选择发送类型')
+                .fontSize(14)
+                .fontWeight(FontWeight.Medium)
+                .fontColor('#666666')
             }
-            .justifyContent(FlexAlign.Center)
+            .width('100%')
+            .padding({ left: 4, bottom: 10 })
+
+            Row() {
+              // 文件
+              Column() {
+                Text('📄')
+                  .fontSize(28)
+                  .margin({ bottom: 4 })
+                Text('文件')
+                  .fontSize(12)
+                  .fontColor(this.sendFileType === 'file' ? '#007AFF' : '#888888')
+              }
+              .width(72)
+              .height(72)
+              .justifyContent(FlexAlign.Center)
+              .alignItems(HorizontalAlign.Center)
+              .backgroundColor(this.sendFileType === 'file' ? '#e8f4ff' : '#f5f5f5')
+              .borderRadius(12)
+              .border({ width: this.sendFileType === 'file' ? 2 : 0, color: '#007AFF' })
+              .onClick(() => {
+                this.onSelectFileType('file');
+              })
+
+              // 媒体
+              Column() {
+                Text('🎬')
+                  .fontSize(28)
+                  .margin({ bottom: 4 })
+                Text('媒体')
+                  .fontSize(12)
+                  .fontColor(this.sendFileType === 'media' ? '#007AFF' : '#888888')
+              }
+              .width(72)
+              .height(72)
+              .justifyContent(FlexAlign.Center)
+              .alignItems(HorizontalAlign.Center)
+              .backgroundColor(this.sendFileType === 'media' ? '#e8f4ff' : '#f5f5f5')
+              .borderRadius(12)
+              .border({ width: this.sendFileType === 'media' ? 2 : 0, color: '#007AFF' })
+              .margin({ left: 12 })
+              .onClick(() => {
+                this.onSelectFileType('media');
+              })
+
+              // 文本
+              Column() {
+                Text('📝')
+                  .fontSize(28)
+                  .margin({ bottom: 4 })
+                Text('文本')
+                  .fontSize(12)
+                  .fontColor(this.sendFileType === 'text' ? '#007AFF' : '#888888')
+              }
+              .width(72)
+              .height(72)
+              .justifyContent(FlexAlign.Center)
+              .alignItems(HorizontalAlign.Center)
+              .backgroundColor(this.sendFileType === 'text' ? '#e8f4ff' : '#f5f5f5')
+              .borderRadius(12)
+              .border({ width: this.sendFileType === 'text' ? 2 : 0, color: '#007AFF' })
+              .margin({ left: 12 })
+              .onClick(() => {
+                this.onSelectFileType('text');
+              })
+            }
+            .width('100%')
           }
           .width('100%')
-          .height(44)
-          .backgroundColor('#f0f6ff')
-          .borderRadius(10)
-          .border({ width: 1, color: '#cce0ff', style: BorderStyle.Dashed })
-          .onClick(() => {
-            this.pickFiles();
-          })
+          .padding(16)
+          .backgroundColor('#ffffff')
+          .borderRadius(12)
+          .margin({ top: 12, left: 16, right: 16 })
 
-          // Selected file list
+          // ── Selected files ──
           if (this.selectedFiles.length > 0) {
             Column() {
+              Row() {
+                Text('已选文件')
+                  .fontSize(14)
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor('#666666')
+              }
+              .width('100%')
+              .padding({ left: 4, bottom: 8 })
+
               ForEach(this.selectedFiles, (file: FileInfo) => {
                 Row() {
                   Column() {
@@ -414,6 +825,7 @@ struct Index {
                   Text('✕')
                     .fontSize(16)
                     .fontColor('#cccccc')
+                    .padding({ left: 12, right: 4 })
                     .onClick(() => {
                       this.removeFile(file.id);
                     })
@@ -423,10 +835,197 @@ struct Index {
                 .backgroundColor('#ffffff')
                 .borderRadius(8)
                 .margin({ top: 6 })
-              })
+              }, (file: FileInfo) => file.id)
             }
-            .margin({ top: 8 })
+            .width('100%')
+            .padding(16)
+            .backgroundColor('#ffffff')
+            .borderRadius(12)
+            .margin({ top: 12, left: 16, right: 16 })
           }
+
+          // ── Nearby devices ──
+          Column() {
+            Row() {
+              Text('附近设备')
+                .fontSize(14)
+                .fontWeight(FontWeight.Medium)
+                .fontColor('#666666')
+            }
+            .width('100%')
+            .padding({ left: 4, bottom: 10 })
+
+            // Manual add
+            if (!this.showManualInput) {
+              Row() {
+                Text('+')
+                  .fontSize(16)
+                  .fontColor('#007AFF')
+                  .margin({ right: 4 })
+                Text('手动添加设备（输入IP）')
+                  .fontSize(12)
+                  .fontColor('#007AFF')
+              }
+              .width('100%')
+              .padding({ left: 14, right: 14, top: 8, bottom: 8 })
+              .backgroundColor('#f0f6ff')
+              .borderRadius(8)
+              .border({ width: 1, color: '#cce0ff', style: BorderStyle.Dashed })
+              .margin({ bottom: 8 })
+              .onClick(() => {
+                this.showManualInput = true;
+              })
+            } else {
+              Column() {
+                Row() {
+                  TextInput({ placeholder: '输入设备IP, 如 192.168.1.100' })
+                    .fontSize(13)
+                    .layoutWeight(1)
+                    .height(36)
+                    .backgroundColor('#f5f5f5')
+                    .borderRadius(6)
+                    .onChange((value: string) => {
+                      this.manualIp = value;
+                    })
+
+                  Button('添加')
+                    .fontSize(12)
+                    .height(36)
+                    .backgroundColor('#007AFF')
+                    .fontColor('#ffffff')
+                    .borderRadius(6)
+                    .padding({ left: 10, right: 10 })
+                    .margin({ left: 8 })
+                    .onClick(() => {
+                      this.addManualDevice();
+                    })
+
+                  Button('取消')
+                    .fontSize(12)
+                    .height(36)
+                    .backgroundColor('#f5f5f5')
+                    .fontColor('#999999')
+                    .borderRadius(6)
+                    .padding({ left: 10, right: 10 })
+                    .margin({ left: 4 })
+                    .onClick(() => {
+                      this.showManualInput = false;
+                      this.manualIp = '';
+                    })
+                }
+                .width('100%')
+                .margin({ bottom: 6 })
+              }
+            }
+
+            // Device list
+            if (this.getAllDevices().length === 0) {
+              Column() {
+                Text('正在搜索设备...')
+                  .fontSize(13)
+                  .fontColor('#bbbbbb')
+                  .padding({ top: 16, bottom: 16 })
+              }
+              .width('100%')
+              .alignItems(HorizontalAlign.Center)
+            } else {
+              ForEach(this.getAllDevices(), (device: DeviceInfo) => {
+                Row() {
+                  Text(this.deviceIcon(device.deviceType))
+                    .fontSize(26)
+                    .margin({ right: 12 })
+
+                  Column() {
+                    Text(device.alias)
+                      .fontSize(14)
+                      .fontWeight(FontWeight.Medium)
+                      .fontColor('#333333')
+                    Text(device.deviceModel + '  ·  ' + device.ip)
+                      .fontSize(12)
+                      .fontColor('#999999')
+                      .margin({ top: 2 })
+                  }
+                  .alignItems(HorizontalAlign.Start)
+                  .layoutWeight(1)
+
+                  Text('发送 →')
+                    .fontSize(13)
+                    .fontColor(this.selectedFiles.length > 0 ? '#007AFF' : '#cccccc')
+                    .fontWeight(FontWeight.Medium)
+                }
+                .width('100%')
+                .padding({ left: 14, right: 14, top: 12, bottom: 12 })
+                .backgroundColor('#ffffff')
+                .borderRadius(10)
+                .margin({ top: 6 })
+                .onClick(() => {
+                  if (this.selectedFiles.length > 0) {
+                    this.sendToDevice(device);
+                  }
+                })
+              }, (device: DeviceInfo) => device.fingerprint)
+            }
+          }
+          .width('100%')
+          .padding(16)
+          .backgroundColor('#ffffff')
+          .borderRadius(12)
+          .margin({ top: 12, left: 16, right: 16, bottom: 24 })
+        }
+      }
+      .scrollable(ScrollDirection.Vertical)
+      .scrollBar(BarState.Off)
+      .layoutWeight(1)
+    }
+    .width('100%')
+    .layoutWeight(1)
+    .backgroundColor('#f5f5f5')
+  }
+
+  // ═══════════════════════════════════════════
+  //  SETTINGS TAB
+  // ═══════════════════════════════════════════
+
+  @Builder
+  SettingsTab() {
+    Scroll() {
+      Column() {
+        // ── Device name ──
+        Column() {
+          Row() {
+            Text('设备名称')
+              .fontSize(14)
+              .fontWeight(FontWeight.Medium)
+              .fontColor('#333333')
+          }
+          .width('100%')
+          .padding({ left: 4, bottom: 8 })
+
+          Row() {
+            TextInput({ text: this.settingsAlias })
+              .fontSize(14)
+              .layoutWeight(1)
+              .height(42)
+              .backgroundColor('#f5f5f5')
+              .borderRadius(8)
+              .padding({ left: 12, right: 12 })
+              .onChange((value: string) => {
+                this.settingsAlias = value;
+              })
+
+            Button('保存')
+              .fontSize(13)
+              .height(42)
+              .backgroundColor('#007AFF')
+              .fontColor('#ffffff')
+              .borderRadius(8)
+              .padding({ left: 16, right: 16 })
+              .margin({ left: 10 })
+              .onClick(() => {
+                this.saveSettings();
+              })
+          }
+          .width('100%')
         }
         .width('100%')
         .padding(16)
@@ -434,127 +1033,78 @@ struct Index {
         .borderRadius(12)
         .margin({ top: 12, left: 16, right: 16 })
 
-        // ── Device list ──
+        // ── Save directory ──
         Column() {
           Row() {
-            Text('附近设备')
+            Text('文件保存目录')
               .fontSize(14)
               .fontWeight(FontWeight.Medium)
-              .fontColor('#666666')
+              .fontColor('#333333')
           }
           .width('100%')
-          .padding({ left: 4, bottom: 10 })
+          .padding({ left: 4, bottom: 8 })
 
-          // Manual add button
-          if (!this.showManualInput) {
-            Row() {
-              Text('+')
-                .fontSize(18)
-                .fontColor('#007AFF')
-                .margin({ right: 6 })
-              Text('手动添加设备（输入IP）')
-                .fontSize(13)
-                .fontColor('#007AFF')
-            }
-            .width('100%')
-            .padding({ left: 14, right: 14, top: 10, bottom: 10 })
-            .backgroundColor('#f0f6ff')
-            .borderRadius(8)
-            .border({ width: 1, color: '#cce0ff', style: BorderStyle.Dashed })
-            .margin({ bottom: 8 })
-            .onClick(() => {
-              this.showManualInput = true;
-            })
-          } else {
-            Column() {
-              Row() {
-                TextInput({ placeholder: '输入设备IP地址，如 192.168.1.100' })
-                  .fontSize(13)
-                  .layoutWeight(1)
-                  .height(36)
-                  .backgroundColor('#f5f5f5')
-                  .borderRadius(6)
-                  .onChange((value: string) => {
-                    this.manualIp = value;
-                  })
-
-                Button('添加')
-                  .fontSize(13)
-                  .height(36)
-                  .backgroundColor('#007AFF')
-                  .fontColor('#ffffff')
-                  .borderRadius(6)
-                  .margin({ left: 8 })
-                  .onClick(() => {
-                    this.addManualDevice();
-                  })
-
-                Button('取消')
-                  .fontSize(13)
-                  .height(36)
-                  .backgroundColor('#f5f5f5')
-                  .fontColor('#999999')
-                  .borderRadius(6)
-                  .margin({ left: 6 })
-                  .onClick(() => {
-                    this.showManualInput = false;
-                    this.manualIp = '';
-                  })
-              }
-              .width('100%')
-              .margin({ bottom: 8 })
-            }
+          Row() {
+            Text(this.settingsSaveDir)
+              .fontSize(12)
+              .fontColor('#888888')
+              .layoutWeight(1)
+              .maxLines(2)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+              .padding({ left: 12, right: 12, top: 10, bottom: 10 })
+              .backgroundColor('#f5f5f5')
+              .borderRadius(8)
           }
+          .width('100%')
 
-          if (this.getAllDevices().length === 0) {
-            Column() {
-              Text('正在搜索设备...')
-                .fontSize(14)
-                .fontColor('#bbbbbb')
-                .margin({ top: 20, bottom: 20 })
-            }
-            .width('100%')
-            .alignItems(HorizontalAlign.Center)
-          } else {
-            ForEach(this.getAllDevices(), (device: DeviceInfo) => {
-              Row() {
-                // Device icon
-                Text(this.deviceIcon(device.deviceType))
-                  .fontSize(28)
-                  .margin({ right: 12 })
-
-                // Device info
-                Column() {
-                  Text(device.alias)
-                    .fontSize(15)
-                    .fontWeight(FontWeight.Medium)
-                    .fontColor('#333333')
-                  Text(device.deviceModel + '  ·  ' + device.ip)
-                    .fontSize(12)
-                    .fontColor('#999999')
-                    .margin({ top: 2 })
-                }
-                .alignItems(HorizontalAlign.Start)
-                .layoutWeight(1)
-
-                // Send arrow
-                Text('发送')
-                  .fontSize(13)
-                  .fontColor(this.selectedFiles.length > 0 ? '#007AFF' : '#cccccc')
-                  .fontWeight(FontWeight.Medium)
-              }
-              .width('100%')
-              .padding({ left: 14, right: 14, top: 12, bottom: 12 })
-              .backgroundColor('#ffffff')
-              .borderRadius(10)
-              .margin({ top: 6 })
+          Row() {
+            Button('选择目录')
+              .fontSize(13)
+              .height(38)
+              .backgroundColor('#f0f6ff')
+              .fontColor('#007AFF')
+              .borderRadius(8)
+              .layoutWeight(1)
+              .margin({ top: 8 })
               .onClick(() => {
-                if (this.selectedFiles.length > 0) {
-                  this.sendToDevice(device);
-                }
+                this.pickSaveDir();
               })
-            }, (device: DeviceInfo) => device.fingerprint)
           }
+          .width('100%')
+        }
+        .width('100%')
+        .padding(16)
+        .backgroundColor('#ffffff')
+        .borderRadius(12)
+        .margin({ top: 12, left: 16, right: 16 })
+
+        // ── About ──
+        Column() {
+          Row() {
+            Text('关于')
+              .fontSize(14)
+              .fontWeight(FontWeight.Medium)
+              .fontColor('#333333')
+          }
+          .width('100%')
+          .padding({ left: 4, bottom: 8 })
+
+          Column() {
+            Text('LocalSend HarmonyOS')
+              .fontSize(14)
+              .fontColor('#333333')
+              .margin({ bottom: 4 })
+            Text('版本: 1.0')
+              .fontSize(12)
+              .fontColor('#999999')
+              .margin({ bottom: 2 })
+            Text('协议: LocalSend v2.0')
+              .fontSize(12)
+              .fontColor('#999999')
+          }
+          .width('100%')
+          .alignItems(HorizontalAlign.Start)
+          .padding({ left: 4 })
         }
         .width('100%')
         .padding(16)
@@ -566,205 +1116,5 @@ struct Index {
     .scrollable(ScrollDirection.Vertical)
     .scrollBar(BarState.Off)
     .layoutWeight(1)
-  }
-
-  @Builder
-  ReceiveTab() {
-    Scroll() {
-      Column() {
-        // ── Listening status ──
-        Column() {
-          Text(this.discoveryRunning ? '🟢' : '🔴')
-            .fontSize(40)
-            .margin({ bottom: 8 })
-          Text(this.discoveryRunning ? '等待接收文件...' : '服务未运行')
-            .fontSize(16)
-            .fontWeight(FontWeight.Medium)
-            .fontColor('#333333')
-          Text('设备在同一局域网内可以发现本机')
-            .fontSize(12)
-            .fontColor('#999999')
-            .margin({ top: 4 })
-        }
-        .width('100%')
-        .padding({ top: 24, bottom: 24 })
-        .alignItems(HorizontalAlign.Center)
-        .backgroundColor('#ffffff')
-        .borderRadius(12)
-        .margin({ top: 12, left: 16, right: 16 })
-
-        // ── Own device info ──
-        this.OwnDeviceCard()
-
-        // ── Pending incoming transfers ──
-        if (this.pendingReceive.length > 0) {
-          Column() {
-            Row() {
-              Text('接收请求')
-                .fontSize(14)
-                .fontWeight(FontWeight.Medium)
-                .fontColor('#666666')
-            }
-            .width('100%')
-            .padding({ left: 4, bottom: 10 })
-
-            ForEach(this.pendingReceive, (session: TransferSession) => {
-              Column() {
-                Row() {
-                  Text('📱')
-                    .fontSize(24)
-                    .margin({ right: 10 })
-                  Column() {
-                    Text(session.device.alias || 'Unknown')
-                      .fontSize(15)
-                      .fontWeight(FontWeight.Medium)
-                      .fontColor('#333333')
-
-                    Text(this.getFileCount(session) + ' 个文件  ·  ' + formatFileSize(this.getTotalSize(session)))
-                      .fontSize(12)
-                      .fontColor('#999999')
-                      .margin({ top: 2 })
-                  }
-                  .alignItems(HorizontalAlign.Start)
-                  .layoutWeight(1)
-                }
-                .width('100%')
-
-                Row() {
-                  Button('拒绝')
-                    .fontSize(13)
-                    .backgroundColor('#f5f5f5')
-                    .fontColor('#999999')
-                    .height(32)
-                    .borderRadius(16)
-                    .onClick(() => {
-                      this.declineReceive(session.sessionId);
-                    })
-
-                  Button('接受')
-                    .fontSize(13)
-                    .backgroundColor('#007AFF')
-                    .fontColor('#ffffff')
-                    .height(32)
-                    .borderRadius(16)
-                    .margin({ left: 12 })
-                    .onClick(() => {
-                      this.acceptReceive(session.sessionId);
-                    })
-                }
-                .width('100%')
-                .justifyContent(FlexAlign.End)
-                .margin({ top: 10 })
-              }
-              .width('100%')
-              .padding(14)
-              .backgroundColor('#ffffff')
-              .borderRadius(10)
-              .margin({ top: 6 })
-            })
-          }
-          .width('100%')
-          .padding(16)
-          .backgroundColor('#ffffff')
-          .borderRadius(12)
-          .margin({ top: 12, left: 16, right: 16 })
-        }
-
-        // ── Recent transfers ──
-        if (this.sessions.length > 0) {
-          Column() {
-            Row() {
-              Text('传输记录')
-                .fontSize(14)
-                .fontWeight(FontWeight.Medium)
-                .fontColor('#666666')
-            }
-            .width('100%')
-            .padding({ left: 4, bottom: 10 })
-
-            ForEach(this.sessions, (session: TransferSession) => {
-              Row() {
-                Text(session.direction === 'send' ? '↑' : '↓')
-                  .fontSize(18)
-                  .fontColor(session.direction === 'send' ? '#34C759' : '#007AFF')
-                  .margin({ right: 10 })
-
-                Column() {
-                  Text(session.device.alias || 'Unknown')
-                    .fontSize(14)
-                    .fontColor('#333333')
-
-                  Text(this.getFileCount(session) + ' 个文件  ·  ' + this.getStatusText(session))
-                    .fontSize(12)
-                    .fontColor('#999999')
-                    .margin({ top: 2 })
-                }
-                .alignItems(HorizontalAlign.Start)
-                .layoutWeight(1)
-
-                if (session.status === 'completed') {
-                  Text('✓')
-                    .fontSize(16)
-                    .fontColor('#34C759')
-                } else if (session.status === 'failed') {
-                  Text('✗')
-                    .fontSize(16)
-                    .fontColor('#FF3B30')
-                }
-              }
-              .width('100%')
-              .padding(12)
-              .backgroundColor('#ffffff')
-              .borderRadius(8)
-              .margin({ top: 4 })
-              .onClick(() => {
-                if (session.status === 'transferring') {
-                  router.pushUrl({
-                    url: 'pages/ProgressPage',
-                    params: { sessionId: session.sessionId }
-                  });
-                }
-              })
-            })
-          }
-          .width('100%')
-          .padding(16)
-          .backgroundColor('#ffffff')
-          .borderRadius(12)
-          .margin({ top: 12, left: 16, right: 16, bottom: 24 })
-        }
-      }
-    }
-    .scrollable(ScrollDirection.Vertical)
-    .scrollBar(BarState.Off)
-    .layoutWeight(1)
-  }
-
-  @Builder
-  OwnDeviceCard() {
-    Column() {
-      Row() {
-        Text('📱')
-          .fontSize(24)
-          .margin({ right: 10 })
-        Column() {
-          Text(this.ownAlias)
-            .fontSize(16)
-            .fontWeight(FontWeight.Medium)
-            .fontColor('#333333')
-          Text('IP: ' + this.ownIp + '  ·  ' + this.ownFingerprint.substring(0, 8) + '...')
-            .fontSize(12)
-            .fontColor('#999999')
-            .margin({ top: 2 })
-        }
-        .alignItems(HorizontalAlign.Start)
-      }
-      .width('100%')
-    }
-    .width('100%')
-    .padding(14)
-    .backgroundColor('#ffffff')
-    .borderRadius(12)
-    .margin({ top: 12, left: 16, right: 16 })
   }
 }
