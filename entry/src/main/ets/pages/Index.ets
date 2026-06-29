@@ -119,8 +119,7 @@ struct Index {
     try {
       const docPicker = new picker.DocumentViewPicker();
       docPicker.select({
-        maxSelectNumber: 10,
-        fileSuffixFilters: ['*']
+        maxSelectNumber: 10
       }).then((uris: string[]) => {
         if (!uris || uris.length === 0) {
           return;
