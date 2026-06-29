@@ -28,6 +28,11 @@ struct Index {
   @State deviceList: DeviceInfo[] = [];
   @State discoveryRunning: boolean = false;
 
+  // ── Manual device entry ──
+  @State manualIp: string = '';
+  @State manualDevices: DeviceInfo[] = [];
+  @State showManualInput: boolean = false;
+
   // ── File selection ──
   @State selectedFiles: FileInfo[] = [];
 
@@ -185,6 +190,51 @@ struct Index {
 
   declineReceive(sessionId: string): void {
     transferManager.declineSession(sessionId);
+  }
+
+  addManualDevice(): void {
+    const ip = this.manualIp.trim();
+    if (ip.length === 0) {
+      return;
+    }
+
+    // Check duplicates
+    for (const d of this.manualDevices) {
+      if (d.ip === ip) {
+        return;
+      }
+    }
+    for (const d of this.deviceList) {
+      if (d.ip === ip) {
+        return;
+      }
+    }
+
+    const dev = new DeviceInfo();
+    dev.alias = ip;
+    dev.fingerprint = 'manual-' + ip;
+    dev.ip = ip;
+    dev.port = 53317;
+    dev.deviceModel = 'Manual';
+    dev.deviceType = 'desktop';
+
+    this.manualDevices = this.manualDevices.concat([dev]);
+    this.manualIp = '';
+    this.showManualInput = false;
+  }
+
+  removeManualDevice(fingerprint: string): void {
+    const filtered: DeviceInfo[] = [];
+    for (const d of this.manualDevices) {
+      if (d.fingerprint !== fingerprint) {
+        filtered.push(d);
+      }
+    }
+    this.manualDevices = filtered;
+  }
+
+  getAllDevices(): DeviceInfo[] {
+    return this.deviceList.concat(this.manualDevices);
   }
 
   // ── Helpers ──
@@ -395,7 +445,68 @@ struct Index {
           .width('100%')
           .padding({ left: 4, bottom: 10 })
 
-          if (this.deviceList.length === 0) {
+          // Manual add button
+          if (!this.showManualInput) {
+            Row() {
+              Text('+')
+                .fontSize(18)
+                .fontColor('#007AFF')
+                .margin({ right: 6 })
+              Text('手动添加设备（输入IP）')
+                .fontSize(13)
+                .fontColor('#007AFF')
+            }
+            .width('100%')
+            .padding({ left: 14, right: 14, top: 10, bottom: 10 })
+            .backgroundColor('#f0f6ff')
+            .borderRadius(8)
+            .border({ width: 1, color: '#cce0ff', style: BorderStyle.Dashed })
+            .margin({ bottom: 8 })
+            .onClick(() => {
+              this.showManualInput = true;
+            })
+          } else {
+            Column() {
+              Row() {
+                TextInput({ placeholder: '输入设备IP地址，如 192.168.1.100' })
+                  .fontSize(13)
+                  .layoutWeight(1)
+                  .height(36)
+                  .backgroundColor('#f5f5f5')
+                  .borderRadius(6)
+                  .onChange((value: string) => {
+                    this.manualIp = value;
+                  })
+
+                Button('添加')
+                  .fontSize(13)
+                  .height(36)
+                  .backgroundColor('#007AFF')
+                  .fontColor('#ffffff')
+                  .borderRadius(6)
+                  .margin({ left: 8 })
+                  .onClick(() => {
+                    this.addManualDevice();
+                  })
+
+                Button('取消')
+                  .fontSize(13)
+                  .height(36)
+                  .backgroundColor('#f5f5f5')
+                  .fontColor('#999999')
+                  .borderRadius(6)
+                  .margin({ left: 6 })
+                  .onClick(() => {
+                    this.showManualInput = false;
+                    this.manualIp = '';
+                  })
+              }
+              .width('100%')
+              .margin({ bottom: 8 })
+            }
+          }
+
+          if (this.getAllDevices().length === 0) {
             Column() {
               Text('正在搜索设备...')
                 .fontSize(14)
@@ -405,7 +516,7 @@ struct Index {
             .width('100%')
             .alignItems(HorizontalAlign.Center)
           } else {
-            ForEach(this.deviceList, (device: DeviceInfo) => {
+            ForEach(this.getAllDevices(), (device: DeviceInfo) => {
               Row() {
                 // Device icon
                 Text(this.deviceIcon(device.deviceType))
@@ -442,7 +553,7 @@ struct Index {
                   this.sendToDevice(device);
                 }
               })
-            })
+            }, (device: DeviceInfo) => device.fingerprint)
           }
         }
         .width('100%')
